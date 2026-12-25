@@ -80,6 +80,7 @@ jobs:
           ENV_PATH: ${{ steps.gdal.outputs.environment-path }}
           GDAL_INSTALLED: ${{ steps.gdal.outputs.gdal-version }}
           GDAL_WANTED: ${{ matrix.gdal }}
+        shell: bash
         run: |
           echo "environment: $ENV_PATH"
           echo "gdal: $GDAL_INSTALLED"
@@ -118,6 +119,7 @@ jobs:
         env:
           PYTHON_PATH: ${{ steps.gdal.outputs.python-path }}
           GDAL_INSTALLED: ${{ steps.gdal.outputs.gdal-version }}
+        shell: bash
         run: |
           echo "system gdal: $GDAL_INSTALLED"
           "$PYTHON_PATH" tests/fixture/check.py

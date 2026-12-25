@@ -5,7 +5,7 @@ Two small GitHub Actions that give a [uv](https://docs.astral.sh/uv/) project a 
 | Action | What it does | Platforms |
 | --- | --- | --- |
 | `palewire/setup-gdal@<sha>` | Installs **any GDAL version you pick** from conda-forge, plus matching bindings, then runs `uv sync --inexact` into that environment. | Linux, macOS (Apple silicon and Intel), Windows |
-| `palewire/setup-gdal/system@<sha>` | Installs **the GDAL your runner's package manager ships** (apt or Homebrew) and builds the bindings against it into a uv-managed environment. | Linux, macOS |
+| `palewire/setup-gdal/system@<sha>` | Installs **the GDAL your runner's package manager ships** (apt or Homebrew) and builds the bindings against it into a uv-managed environment. | Linux, macOS on Apple silicon (Homebrew no longer builds packages for Intel Macs) |
 
 GDAL stays out of `uv.lock` in both cases. That matters because GDAL's PyPI package is source-only and has to be built against a GDAL library of the same version, which uv cannot arrange on its own.
 
@@ -90,7 +90,16 @@ It installs `gdal-bin` and `libgdal-dev` with apt, or `gdal` with Homebrew, crea
 
 Use conda mode when you need a specific version or the same version on every OS.
 
-SYSTEM_VERSIONS_PLACEHOLDER
+### What the system package managers gave on 2026-12-25
+
+| Runner | Package manager | GDAL version |
+| --- | --- | --- |
+| `ubuntu-latest` | apt (`libgdal-dev`) | 3.12.2 |
+| `macos-latest` (arm64) | Homebrew (`gdal`) | 3.13.4 |
+| `macos-15-intel` | Homebrew | not available: Homebrew builds no packages for Intel Macs (Tier 3), so the action stops with a clear error |
+| `windows-latest` | not supported | use conda mode |
+
+These versions move whenever the runner image or Homebrew updates. Use `expected-gdal-version` to fail loudly when that happens.
 
 ## Supported GDAL versions
 
@@ -110,8 +119,8 @@ When a new feature release ships, add it and drop the oldest. This is a manual s
 
 The Test workflow runs this repository's actions against a tiny uv project (`tests/fixture`).
 
-- **Pull requests and pushes to `main`**: a representative subset. It covers every GDAL feature release, every Python version from 3.11 to 3.14 and every OS (Linux, macOS arm64, macOS Intel, Windows) at least twice, plus GDAL 3.13.2 on Python 3.12.
-- **Manual run (Actions tab, Test, Run workflow) and `v*` tags**: the full grid of 4 GDAL releases x 4 Python versions x 4 runners, plus system mode on every Python.
+- **Pull requests and pushes to `main`**: a representative subset. It covers every GDAL feature release, every Python version from 3.11 to 3.14 and every OS (Linux, macOS arm64, macOS Intel, Windows; system mode covers Linux and macOS arm64) at least twice, plus GDAL 3.13.2 on Python 3.12.
+- **Manual run (Actions tab, Test, Run workflow) and `v*` tags**: the full grid of 4 GDAL releases x 4 Python versions x 4 runners (conda mode), plus system mode on every Python (Linux and macOS arm64).
 
 ## License
 
