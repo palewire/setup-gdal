@@ -1,8 +1,12 @@
-name: Set up GDAL (conda-forge) with uv
+name: Set up GDAL with uv
 description: >-
   Install a chosen GDAL version and matching Python bindings from conda-forge,
   install uv, and sync a uv project into that environment without putting GDAL
   in uv.lock. Works on Linux, macOS and Windows.
+
+branding:
+  icon: map
+  color: green
 
 inputs:
   gdal-version:
