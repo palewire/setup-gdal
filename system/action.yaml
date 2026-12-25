@@ -1,0 +1,138 @@
+name: Set up system GDAL with uv-managed Python
+description: >-
+  Install GDAL from the operating system (apt on Linux, Homebrew on macOS),
+  create a uv-managed Python environment, and build the matching GDAL Python
+  bindings against it. You get whatever GDAL version the runner's package
+  manager ships. Linux and macOS only.
+
+inputs:
+  python-version:
+    description: Python version for the uv-managed environment, such as "3.12".
+    required: false
+    default: "3.12"
+  expected-gdal-version:
+    description: >-
+      Optional. Fail unless the system GDAL starts with this version, such as
+      "3.8" or "3.8.4". Leave empty to accept whatever the system provides.
+    required: false
+    default: ""
+  environment-path:
+    description: Where to create the virtual environment.
+    required: false
+    default: .venv-gdal
+  uv-version:
+    description: Version of uv to install.
+    required: false
+    default: "0.13.13"
+  sync:
+    description: >-
+      Set to "true" to also run `uv sync --inexact --active` for the project in
+      working-directory.
+    required: false
+    default: "false"
+  uv-sync-args:
+    description: Extra arguments for `uv sync`, such as "--locked --group test".
+    required: false
+    default: ""
+  working-directory:
+    description: Directory that holds the uv project. Used only when sync is true.
+    required: false
+    default: "."
+
+outputs:
+  environment-path:
+    description: Absolute path to the virtual environment.
+    value: ${{ steps.venv.outputs.environment-path }}
+  python-path:
+    description: Absolute path to the Python interpreter in the environment.
+    value: ${{ steps.venv.outputs.python-path }}
+  gdal-version:
+    description: GDAL version the system provided, such as 3.8.4.
+    value: ${{ steps.system.outputs.gdal-version }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install uv
+      uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      with:
+        version: ${{ inputs.uv-version }}
+        enable-cache: false
+
+    - name: Install system GDAL
+      id: system
+      shell: bash
+      env:
+        EXPECTED: ${{ inputs.expected-gdal-version }}
+      run: |
+        case "$RUNNER_OS" in
+          Linux)
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends gdal-bin libgdal-dev
+            ;;
+          macOS)
+            brew install gdal
+            ;;
+          *)
+            echo "::error::The system mode supports Linux and macOS only, not $RUNNER_OS"
+            exit 1
+            ;;
+        esac
+        installed="$(gdal-config --version)"
+        echo "System GDAL: ${installed}"
+        if [[ -n "$EXPECTED" && "$installed" != "$EXPECTED" && "$installed" != "$EXPECTED".* ]]; then
+          echo "::error::Wanted GDAL $EXPECTED, the system has $installed"
+          exit 1
+        fi
+        echo "gdal-version=${installed}" >> "$GITHUB_OUTPUT"
+
+    - name: Create the environment and build the bindings
+      id: venv
+      shell: bash
+      env:
+        PYTHON_VERSION: ${{ inputs.python-version }}
+        ENV_PATH: ${{ inputs.environment-path }}
+        GDAL_VERSION: ${{ steps.system.outputs.gdal-version }}
+      run: |
+        uv venv --python "$PYTHON_VERSION" "$ENV_PATH"
+        abs_env="$(cd "$ENV_PATH" && pwd)"
+        python_path="${abs_env}/bin/python"
+        # The GDAL sdist needs numpy and setuptools at build time, and it must
+        # see the headers of the system GDAL that gdal-config points at.
+        uv pip install --python "$python_path" setuptools wheel numpy
+        # Homebrew keeps headers outside the default search path.
+        if [[ "$RUNNER_OS" == "macOS" ]]; then
+          export CPLUS_INCLUDE_PATH="$(gdal-config --cflags | sed 's/-I//g')"
+        fi
+        uv pip install --python "$python_path" --no-build-isolation "gdal==${GDAL_VERSION}"
+        echo "${abs_env}/bin" >> "$GITHUB_PATH"
+        {
+          echo "environment-path=${abs_env}"
+          echo "python-path=${python_path}"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Sync the uv project into the environment
+      if: inputs.sync == 'true'
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        ENV_PATH: ${{ steps.venv.outputs.environment-path }}
+        PYTHON_PATH: ${{ steps.venv.outputs.python-path }}
+        SYNC_ARGS: ${{ inputs.uv-sync-args }}
+      run: |
+        # SYNC_ARGS is split on spaces on purpose.
+        # shellcheck disable=SC2086
+        VIRTUAL_ENV="$ENV_PATH" uv sync --inexact --active --python "$PYTHON_PATH" $SYNC_ARGS
+
+    - name: Verify GDAL
+      shell: bash
+      env:
+        PYTHON_PATH: ${{ steps.venv.outputs.python-path }}
+        GDAL_VERSION: ${{ steps.system.outputs.gdal-version }}
+      run: |
+        gdal-config --version
+        gdalinfo --version
+        gdal_contour --version
+        installed="$("$PYTHON_PATH" -c 'from osgeo import gdal; print(gdal.__version__)')"
+        echo "osgeo.gdal: ${installed}"
+        [[ "$installed" == "$GDAL_VERSION" ]] || { echo "::error::Bindings are $installed but system GDAL is $GDAL_VERSION"; exit 1; }

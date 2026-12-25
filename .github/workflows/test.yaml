@@ -1,0 +1,123 @@
+name: Test
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      grid:
+        description: "Which matrix to run"
+        type: choice
+        options: [subset, full]
+        default: full
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: Plan matrix
+    runs-on: ubuntu-latest
+    outputs:
+      conda: ${{ steps.plan.outputs.conda }}
+      system: ${{ steps.plan.outputs.system }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - id: plan
+        name: Choose the matrix
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          GRID: ${{ inputs.grid }}
+        run: |
+          kind=subset
+          if [[ "$EVENT" == "workflow_dispatch" && "$GRID" == "full" ]]; then kind=full; fi
+          if [[ "$REF_TYPE" == "tag" ]]; then kind=full; fi
+          echo "Using the $kind matrix"
+          python3 tests/plan_matrix.py "$kind" > matrix.json
+          {
+            echo "conda=$(python3 -c 'import json; print(json.dumps(json.load(open("matrix.json"))["conda"]))')"
+            echo "system=$(python3 -c 'import json; print(json.dumps(json.load(open("matrix.json"))["system"]))')"
+          } >> "$GITHUB_OUTPUT"
+
+  conda:
+    name: conda ${{ matrix.os }} / GDAL ${{ matrix.gdal }} / Python ${{ matrix.python }}
+    needs: plan
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.conda) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - id: gdal
+        name: Set up GDAL
+        uses: ./
+        with:
+          gdal-version: ${{ matrix.gdal }}
+          python-version: ${{ matrix.python }}
+          packages: numpy
+          working-directory: tests/fixture
+          uv-sync-args: --locked
+
+      - name: Check the outputs and the project
+        env:
+          PYTHON_PATH: ${{ steps.gdal.outputs.python-path }}
+          ENV_PATH: ${{ steps.gdal.outputs.environment-path }}
+          GDAL_INSTALLED: ${{ steps.gdal.outputs.gdal-version }}
+          GDAL_WANTED: ${{ matrix.gdal }}
+        run: |
+          echo "environment: $ENV_PATH"
+          echo "gdal: $GDAL_INSTALLED"
+          [[ "$GDAL_INSTALLED" == "$GDAL_WANTED"* ]]
+          "$PYTHON_PATH" tests/fixture/check.py
+          gdal_contour --version
+
+      - name: Check that later steps can find GDAL without activation
+        run: |
+          python -c "from osgeo import gdal; print(gdal.__version__)"
+
+  system:
+    name: system ${{ matrix.os }} / Python ${{ matrix.python }}
+    needs: plan
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.system) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - id: gdal
+        name: Set up system GDAL
+        uses: ./system
+        with:
+          python-version: ${{ matrix.python }}
+          sync: "true"
+          working-directory: tests/fixture
+          uv-sync-args: --locked
+
+      - name: Check the outputs and the project
+        env:
+          PYTHON_PATH: ${{ steps.gdal.outputs.python-path }}
+          GDAL_INSTALLED: ${{ steps.gdal.outputs.gdal-version }}
+        run: |
+          echo "system gdal: $GDAL_INSTALLED"
+          "$PYTHON_PATH" tests/fixture/check.py

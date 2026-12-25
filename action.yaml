@@ -1,0 +1,186 @@
+name: Set up GDAL (conda-forge) with uv
+description: >-
+  Install a chosen GDAL version and matching Python bindings from conda-forge,
+  install uv, and sync a uv project into that environment without putting GDAL
+  in uv.lock. Works on Linux, macOS and Windows.
+
+inputs:
+  gdal-version:
+    description: >-
+      GDAL version. A feature release such as "3.12" picks the newest 3.12.x
+      patch release. An exact version such as "3.13.2" pins that release.
+    required: true
+  python-version:
+    description: Python version for the conda-forge environment, such as "3.12".
+    required: false
+    default: "3.12"
+  packages:
+    description: >-
+      Extra conda-forge packages to install next to GDAL, separated by spaces,
+      such as "numpy shapely".
+    required: false
+    default: ""
+  environment-name:
+    description: Name of the conda environment to create.
+    required: false
+    default: gdal
+  uv-version:
+    description: Version of uv to install.
+    required: false
+    default: "0.13.13"
+  sync:
+    description: >-
+      Set to "false" to skip `uv sync`. Use this when the project has no
+      pyproject.toml.
+    required: false
+    default: "true"
+  uv-sync-args:
+    description: >-
+      Extra arguments for `uv sync`, such as "--locked --group test". The
+      action always adds --inexact --active and the environment's Python.
+    required: false
+    default: ""
+  working-directory:
+    description: Directory that holds the uv project. Used only when sync is true.
+    required: false
+    default: "."
+
+outputs:
+  environment-path:
+    description: Absolute path to the conda environment.
+    value: ${{ steps.configure.outputs.environment-path }}
+  python-path:
+    description: Absolute path to the Python interpreter in the environment.
+    value: ${{ steps.configure.outputs.python-path }}
+  gdal-version:
+    description: GDAL version that was installed, such as 3.13.2.
+    value: ${{ steps.verify.outputs.gdal-version }}
+
+runs:
+  using: composite
+  steps:
+    - name: Work out the conda GDAL package spec
+      id: spec
+      shell: bash
+      env:
+        GDAL_VERSION: ${{ inputs.gdal-version }}
+        PYTHON_VERSION: ${{ inputs.python-version }}
+      run: |
+        if [[ "$GDAL_VERSION" =~ ^[0-9]+\.[0-9]+$ ]]; then
+          gdal_spec="gdal=${GDAL_VERSION}.*"
+        elif [[ "$GDAL_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          gdal_spec="gdal=${GDAL_VERSION}"
+        else
+          echo "::error::gdal-version must look like 3.12 or 3.13.2, got '$GDAL_VERSION'"
+          exit 1
+        fi
+        if [[ ! "$PYTHON_VERSION" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+          echo "::error::python-version must look like 3.12, got '$PYTHON_VERSION'"
+          exit 1
+        fi
+        echo "gdal-spec=${gdal_spec}" >> "$GITHUB_OUTPUT"
+
+    - name: Create the conda-forge environment
+      id: conda
+      uses: mamba-org/setup-micromamba@f457c30a868e4760d3a6fcea5f25dc655b8edf39 # v3.2.1
+      with:
+        environment-name: ${{ inputs.environment-name }}
+        condarc: |
+          channels:
+            - conda-forge
+          channel_priority: strict
+        create-args: >-
+          python=${{ inputs.python-version }}
+          ${{ steps.spec.outputs.gdal-spec }}
+          ${{ inputs.packages }}
+        cache-downloads: true
+        cache-environment: false
+
+    - name: Install uv
+      uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      with:
+        version: ${{ inputs.uv-version }}
+        enable-cache: false
+
+    - name: Make the environment available to later steps
+      id: configure
+      shell: bash
+      env:
+        ENV_PATH: ${{ steps.conda.outputs.environment-path }}
+      run: |
+        # On Windows the path looks like C:\Users\...; bash wants /c/Users/...
+        # while GITHUB_PATH and GITHUB_ENV want the native form.
+        if [[ "$RUNNER_OS" == "Windows" ]]; then
+          unix_env="$(cygpath -u "$ENV_PATH")"
+          python_path="${ENV_PATH}\\python.exe"
+          {
+            echo "$ENV_PATH"
+            echo "${ENV_PATH}\\Library\\bin"
+            echo "${ENV_PATH}\\Scripts"
+          } >> "$GITHUB_PATH"
+          {
+            echo "GDAL_DATA=${ENV_PATH}\\Library\\share\\gdal"
+            echo "PROJ_DATA=${ENV_PATH}\\Library\\share\\proj"
+          } >> "$GITHUB_ENV"
+        else
+          unix_env="$ENV_PATH"
+          python_path="${ENV_PATH}/bin/python"
+          echo "${ENV_PATH}/bin" >> "$GITHUB_PATH"
+          {
+            echo "GDAL_CONFIG=${ENV_PATH}/bin/gdal-config"
+            echo "GDAL_DATA=${ENV_PATH}/share/gdal"
+            echo "PROJ_DATA=${ENV_PATH}/share/proj"
+            echo "LD_LIBRARY_PATH=${ENV_PATH}/lib"
+            echo "DYLD_FALLBACK_LIBRARY_PATH=${ENV_PATH}/lib"
+          } >> "$GITHUB_ENV"
+        fi
+        {
+          echo "environment-path=${ENV_PATH}"
+          echo "python-path=${python_path}"
+          echo "unix-environment-path=${unix_env}"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Sync the uv project into the environment
+      if: inputs.sync == 'true'
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        ENV_PATH: ${{ steps.configure.outputs.environment-path }}
+        PYTHON_PATH: ${{ steps.configure.outputs.python-path }}
+        SYNC_ARGS: ${{ inputs.uv-sync-args }}
+      run: |
+        # --inexact keeps GDAL (installed by conda, absent from uv.lock) in place.
+        # --active makes uv use VIRTUAL_ENV instead of creating .venv.
+        # SYNC_ARGS is split on spaces on purpose.
+        # shellcheck disable=SC2086
+        micromamba run --prefix "$ENV_PATH" \
+          env VIRTUAL_ENV="$ENV_PATH" \
+          uv sync --inexact --active --python "$PYTHON_PATH" $SYNC_ARGS
+
+    - name: Verify GDAL
+      id: verify
+      shell: bash
+      env:
+        ENV_PATH: ${{ steps.configure.outputs.environment-path }}
+        GDAL_VERSION: ${{ inputs.gdal-version }}
+      run: |
+        run_in_env() { micromamba run --prefix "$ENV_PATH" "$@"; }
+
+        # gdal-config is not shipped in the Windows conda packages.
+        if [[ "$RUNNER_OS" != "Windows" ]]; then
+          echo "gdal-config: $(run_in_env gdal-config --version)"
+        fi
+        run_in_env gdalinfo --version
+        run_in_env gdal_contour --version
+
+        installed="$(run_in_env python -c 'from osgeo import gdal; print(gdal.__version__)' | tail -n 1 | tr -d '\r')"
+        echo "osgeo.gdal: ${installed}"
+        if [[ "$GDAL_VERSION" =~ ^[0-9]+\.[0-9]+$ ]]; then
+          [[ "$installed" == "$GDAL_VERSION".* ]] || { echo "::error::Wanted GDAL $GDAL_VERSION.x, got $installed"; exit 1; }
+        else
+          [[ "$installed" == "$GDAL_VERSION" ]] || { echo "::error::Wanted GDAL $GDAL_VERSION, got $installed"; exit 1; }
+        fi
+        if [[ "$RUNNER_OS" != "Windows" ]]; then
+          [[ "$(run_in_env gdal-config --version | tr -d '\r')" == "$installed" ]] || { echo "::error::gdal-config and osgeo disagree"; exit 1; }
+        fi
+        echo "gdal-version=${installed}" >> "$GITHUB_OUTPUT"

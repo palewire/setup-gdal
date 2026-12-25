@@ -1,0 +1,12 @@
+rules:
+  github-env:
+    ignore:
+      # These steps add the conda or venv directory they just created to PATH
+      # and set GDAL variables. The values come from setup-micromamba and uv,
+      # not from untrusted input. That is the whole purpose of the action.
+      - action.yaml
+      - system/action.yaml
+  self-repository:
+    ignore:
+      # The self-test must run the checked-out copy of the action.
+      - test.yaml

@@ -1,0 +1,6 @@
+[project]
+name = "fixture-project"
+version = "0.0.0"
+description = "Tiny project used to test that uv sync leaves GDAL alone."
+requires-python = ">=3.11"
+dependencies = ["click>=8"]
