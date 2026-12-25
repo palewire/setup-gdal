@@ -6,4 +6,4 @@ If you have found a vulnerability in this project, please contact the project's 
 
 ## Notes for users
 
-Pin this action to a full commit SHA, not a branch. This repository does not publish tags or releases for downstream use.
+Pin this action to a full commit SHA or a release tag, not a branch. A SHA never changes. The `v1` tag moves to each new 1.x release.

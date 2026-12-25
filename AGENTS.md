@@ -11,7 +11,7 @@ This repository holds two composite GitHub Actions that set up GDAL for projects
 
 - Pin every third-party action to a full commit SHA with a version comment.
 - No `schedule:` triggers anywhere.
-- Never create tags or releases. Downstream repositories pin commit SHAs.
+- Never create tags or releases without the maintainer's approval. See RELEASING.md.
 - Pass user inputs to shell through `env:`, never by putting `${{ inputs.* }}` inside `run:`.
 - Run `uvx pre-commit run --all-files` before pushing. Batch fixes into one push so CI does not restart needlessly.
 - Windows runs `bash` steps through Git Bash. Convert paths with `cygpath` and remember conda puts DLLs in `Library\bin`.

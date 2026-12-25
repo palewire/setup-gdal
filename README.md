@@ -9,13 +9,21 @@ Two small GitHub Actions that give a [uv](https://docs.astral.sh/uv/) project a 
 
 GDAL stays out of `uv.lock` in both cases. That matters because GDAL's PyPI package is source-only and has to be built against a GDAL library of the same version, which uv cannot arrange on its own.
 
-## Pin a commit
+## Which version to use
 
-This repository publishes no tags or releases. Pin the full commit SHA of the version you tested:
+Use the `v1` tag to get fixes without changing your workflow:
 
 ```yaml
-- uses: palewire/setup-gdal@<full-commit-sha> # main
+- uses: palewire/setup-gdal@v1
 ```
+
+For a build that never changes underneath you, pin the full commit SHA of a release instead:
+
+```yaml
+- uses: palewire/setup-gdal@<full-commit-sha> # v1.0.0
+```
+
+The system-package mode lives at `palewire/setup-gdal/system` and uses the same tags. It is not listed separately in the GitHub Marketplace.
 
 ## Conda mode
 
@@ -26,7 +34,7 @@ steps:
       persist-credentials: false
 
   - id: gdal
-    uses: palewire/setup-gdal@<full-commit-sha>
+    uses: palewire/setup-gdal@v1
     with:
       gdal-version: "3.13.2" # or "3.12" for the newest 3.12.x
       python-version: "3.12"
@@ -78,7 +86,7 @@ steps:
 
 ```yaml
   - id: gdal
-    uses: palewire/setup-gdal/system@<full-commit-sha>
+    uses: palewire/setup-gdal/system@v1
     with:
       python-version: "3.12"
       expected-gdal-version: "3.8" # optional: fail if the runner ships something else
