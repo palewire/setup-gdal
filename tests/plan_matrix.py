@@ -16,7 +16,7 @@ import sys
 OSES = ["ubuntu-latest", "macos-latest", "macos-15-intel", "windows-latest"]
 GDALS = ["3.10", "3.11", "3.12", "3.13"]
 PYTHONS = ["3.11", "3.12", "3.13", "3.14"]
-SYSTEM_OSES = ["ubuntu-latest", "macos-latest", "macos-15-intel"]
+SYSTEM_OSES = ["ubuntu-latest", "macos-latest"]
 
 CONDA_SUBSET = [
     ("ubuntu-latest", "3.10", "3.11"),
@@ -41,7 +41,7 @@ SYSTEM_SUBSET = [
     ("ubuntu-latest", "3.14"),
     ("macos-latest", "3.13"),
     ("macos-latest", "3.11"),
-    ("macos-15-intel", "3.12"),
+    ("ubuntu-latest", "3.11"),
 ]
 
 

@@ -3,7 +3,7 @@ description: >-
   Install GDAL from the operating system (apt on Linux, Homebrew on macOS),
   create a uv-managed Python environment, and build the matching GDAL Python
   bindings against it. You get whatever GDAL version the runner's package
-  manager ships. Linux and macOS only.
+  manager ships. Linux and Apple silicon macOS only.
 
 inputs:
   python-version:
@@ -65,6 +65,10 @@ runs:
       env:
         EXPECTED: ${{ inputs.expected-gdal-version }}
       run: |
+        if [[ "$RUNNER_OS" == "macOS" && "$RUNNER_ARCH" != "ARM64" ]]; then
+          echo "::error::Homebrew no longer builds packages for Intel Macs. Use the conda mode there."
+          exit 1
+        fi
         case "$RUNNER_OS" in
           Linux)
             sudo apt-get update
