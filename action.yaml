@@ -1,7 +1,5 @@
 name: Set up GDAL
-description: >-
-  Install GDAL (the library and its command line programs) from conda-forge or
-  from the operating system. Works with any Python tooling, or none.
+description: Install GDAL, the library and its command line tools, from conda-forge or your system. Works with any Python tooling.
 
 branding:
   icon: map
