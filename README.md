@@ -19,7 +19,7 @@ Use the `v2` tag to get fixes without changing your workflow:
 For a build that never changes underneath you, pin the full commit SHA of a release instead:
 
 ```yaml
-- uses: palewire/setup-gdal@<full-commit-sha> # v2.0.0
+- uses: palewire/setup-gdal@3128bb9f0ad1af9d92a53eed917a03d859c4b478 # v2.0.1
 ```
 
 This action is listed in the GitHub Marketplace. Coming from v1? See [Upgrading from v1](#upgrading-from-v1).
