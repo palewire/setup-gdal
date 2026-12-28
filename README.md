@@ -1,31 +1,30 @@
 # setup-gdal
 
-Two small GitHub Actions that give a [uv](https://docs.astral.sh/uv/) project a working GDAL, with Python bindings that match the installed library:
+A GitHub Action that installs [GDAL](https://gdal.org/), the library and its command line programs, on a runner. It does not care what Python tooling you use, or whether you use Python at all.
 
-| Action | What it does | Platforms |
-| --- | --- | --- |
-| `palewire/setup-gdal@<sha>` | Installs **any GDAL version you pick** from conda-forge, plus matching bindings, then runs `uv sync --inexact` into that environment. | Linux, macOS (Apple silicon and Intel), Windows |
-| `palewire/setup-gdal/system@<sha>` | Installs **the GDAL your runner's package manager ships** (apt or Homebrew) and builds the bindings against it into a uv-managed environment. | Linux, macOS on Apple silicon (Homebrew no longer builds packages for Intel Macs) |
+- `source: conda` (the default) installs **any GDAL version you pick** from conda-forge on Linux, macOS (Apple silicon and Intel) and Windows.
+- `source: system` installs **the GDAL your runner's package manager ships** (apt or Homebrew) on Linux and Apple silicon macOS.
+- `bindings: true` also installs Python and the matching GDAL Python bindings from conda-forge.
 
-GDAL stays out of `uv.lock` in both cases. That matters because GDAL's PyPI package is source-only and has to be built against a GDAL library of the same version, which uv cannot arrange on its own.
+If you use uv or pip and want the bindings in your own environment, see [Using it with Python](#using-it-with-python).
 
 ## Which version to use
 
-Use the `v1` tag to get fixes without changing your workflow:
+Use the `v2` tag to get fixes without changing your workflow:
 
 ```yaml
-- uses: palewire/setup-gdal@v1
+- uses: palewire/setup-gdal@v2
 ```
 
 For a build that never changes underneath you, pin the full commit SHA of a release instead:
 
 ```yaml
-- uses: palewire/setup-gdal@<full-commit-sha> # v1.0.0
+- uses: palewire/setup-gdal@<full-commit-sha> # v2.0.0
 ```
 
-The system-package mode lives at `palewire/setup-gdal/system` and uses the same tags. It is not listed separately in the GitHub Marketplace.
+This action is listed in the GitHub Marketplace. Coming from v1? See [Upgrading from v1](#upgrading-from-v1).
 
-## Conda mode
+## Quick start
 
 ```yaml
 steps:
@@ -34,69 +33,45 @@ steps:
       persist-credentials: false
 
   - id: gdal
-    uses: palewire/setup-gdal@v1
+    uses: palewire/setup-gdal@v2
     with:
       gdal-version: "3.13.2" # or "3.12" for the newest 3.12.x
-      python-version: "3.12"
-      packages: "numpy shapely" # optional extra conda-forge packages
-      uv-sync-args: "--locked --group test" # optional
 
-  - name: Run tests
-    run: uv run --active --no-sync pytest
-    env:
-      VIRTUAL_ENV: ${{ steps.gdal.outputs.environment-path }}
+  - run: gdalinfo --version
 ```
 
-### Inputs
+## Inputs
 
 | Input | Default | Meaning |
 | --- | --- | --- |
-| `gdal-version` | required | `3.12` picks the newest 3.12.x. `3.13.2` pins that release. |
-| `python-version` | `3.12` | Python for the conda environment. |
-| `packages` | empty | Extra conda-forge packages, separated by spaces. |
-| `environment-name` | `gdal` | Name of the conda environment. |
-| `uv-version` | `0.13.13` | uv version to install. |
-| `sync` | `true` | Set to `false` to skip `uv sync` (no `pyproject.toml`). |
-| `uv-sync-args` | empty | Extra arguments for `uv sync`. The action always adds `--inexact --active` and the environment's Python. |
-| `working-directory` | `.` | Where the uv project lives. |
+| `source` | `conda` | Where GDAL comes from: `conda` or `system`. |
+| `gdal-version` | none | Required for `conda`. `3.12` picks the newest 3.12.x. `3.13.2` pins that release. For `system` it is optional, and the action fails if the system GDAL does not match. |
+| `bindings` | `false` | `true` also installs Python and the matching bindings from conda-forge. `conda` only. |
+| `python-version` | `3.12` | Python for the conda environment. Used only with `bindings: true`. |
+| `packages` | empty | Extra conda-forge packages, separated by spaces, such as `numpy shapely`. `conda` only. |
+| `environment-name` | `gdal` | Name of the conda environment. `conda` only. |
 
-### Outputs
+## Outputs
 
 | Output | Meaning |
 | --- | --- |
-| `environment-path` | Absolute path of the conda environment. |
-| `python-path` | Absolute path of its Python interpreter. |
+| `prefix` | Directory GDAL is installed in. For conda, the environment. For system, the output of `gdal-config --prefix`. |
 | `gdal-version` | The GDAL version that was installed, such as `3.13.2`. |
+| `python-path` | Path of the conda environment's Python. Empty unless `bindings: true`. |
 
-### What it does, in order
+## What it does, in order
 
-1. Creates a conda-forge environment (strict channel priority) with the Python and GDAL you asked for, using [setup-micromamba](https://github.com/mamba-org/setup-micromamba).
-2. Installs uv.
-3. Adds the environment to `PATH` for later steps and sets `GDAL_CONFIG` (not on Windows), `GDAL_DATA`, `PROJ_DATA` and the library search paths.
-4. Runs `uv sync --inexact --active` with `VIRTUAL_ENV` pointing at the conda environment. `--inexact` stops uv from deleting GDAL, which is not in the lock file.
-5. Checks `gdal-config --version` (not shipped on Windows), `gdalinfo`, `gdal_contour` and `from osgeo import gdal`, and fails if the version is not the one you asked for.
+1. Checks the inputs and fails early with a clear message if they do not fit together.
+2. For `conda`: creates a conda-forge environment (strict channel priority) with GDAL, using [setup-micromamba](https://github.com/mamba-org/setup-micromamba). With `bindings: true` it also installs Python and the bindings. Without it, only GDAL itself (`libgdal-core`) is installed.
+3. For `conda`: adds the environment to `PATH` for later steps and sets `GDAL_CONFIG` (not on Windows), `GDAL_DATA`, `PROJ_DATA` and the library search paths.
+4. For `system`: installs `gdal-bin` and `libgdal-dev` with apt, or `gdal` with Homebrew. On macOS it also sets `CPLUS_INCLUDE_PATH` so a later `pip install gdal` can find Homebrew's headers.
+5. Checks `gdalinfo`, `gdal_contour` and `gdal-config --version` (not shipped on Windows), and fails if the version is not the one you asked for. With `bindings: true` it also checks `from osgeo import gdal`.
 
-### Windows notes
+## Conda or system?
 
-- Steps use `bash` (Git Bash on the runner). The action converts the environment path with `cygpath` where bash needs it.
-- Conda puts GDAL's programs and DLLs in `<env>\Library\bin`, and the action adds that to `PATH`. `gdal_contour` and `gdalinfo` are found there.
-- The conda GDAL package for Windows does not include `gdal-config`, so that check is skipped. The Python bindings are checked instead.
+Use `source: conda` when you need a specific version or the same version on every OS. It works everywhere.
 
-## System mode
-
-```yaml
-  - id: gdal
-    uses: palewire/setup-gdal/system@v1
-    with:
-      python-version: "3.12"
-      expected-gdal-version: "3.8" # optional: fail if the runner ships something else
-      sync: "true"
-      uv-sync-args: "--locked"
-```
-
-It installs `gdal-bin` and `libgdal-dev` with apt, or `gdal` with Homebrew, creates a virtual environment with `uv venv`, and installs `gdal==<system version>` from PyPI into it with `--no-build-isolation` after installing numpy and setuptools. Inputs and outputs match the conda mode, except `environment-path` is an input (default `.venv-gdal`) and there is no `gdal-version` input: you get what the system has. The output `gdal-version` reports it.
-
-Use conda mode when you need a specific version or the same version on every OS.
+Use `source: system` when whatever the runner ships is good enough. It is quicker, and it matches what your users probably have. It works on Linux and Apple silicon macOS only, and does not support `bindings`.
 
 ### What the system package managers gave on 2026-12-25
 
@@ -105,9 +80,91 @@ Use conda mode when you need a specific version or the same version on every OS.
 | `ubuntu-latest` | apt (`libgdal-dev`) | 3.12.2 |
 | `macos-latest` (arm64) | Homebrew (`gdal`) | 3.13.4 |
 | `macos-15-intel` | Homebrew | not available: Homebrew builds no packages for Intel Macs (Tier 3), so the action stops with a clear error |
-| `windows-latest` | not supported | use conda mode |
+| `windows-latest` | not supported | use `source: conda` |
 
-These versions move whenever the runner image or Homebrew updates. Use `expected-gdal-version` to fail loudly when that happens.
+These versions move whenever the runner image or Homebrew updates. Set `gdal-version` to fail loudly when that happens.
+
+### Windows notes
+
+- Steps use `bash` (Git Bash on the runner). The action converts paths with `cygpath` where bash needs it.
+- Conda puts GDAL's programs and DLLs in `<env>\Library\bin`, and the action adds that to `PATH`. `gdal_contour` and `gdalinfo` are found there.
+- The conda GDAL package for Windows does not include `gdal-config`, so that check is skipped. With `bindings: true` the Python bindings are checked instead.
+- `source: system` is not available on Windows.
+
+## Using it with Python
+
+GDAL stays out of `uv.lock` (and out of `requirements.txt`). GDAL's PyPI package is source-only and has to be built against a GDAL library of the same version, which uv and pip cannot arrange on their own. So install GDAL first with this action, then connect the bindings with one of these recipes. All three are tested in CI.
+
+### Conda bindings, then uv
+
+```yaml
+  - id: gdal
+    uses: palewire/setup-gdal@v2
+    with:
+      gdal-version: "3.13.2"
+      bindings: true
+      python-version: "3.12"
+
+  - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+  - name: Sync the project into the conda environment
+    run: uv sync --inexact --active --python "$PYTHON_PATH"
+    env:
+      VIRTUAL_ENV: ${{ steps.gdal.outputs.prefix }}
+      PYTHON_PATH: ${{ steps.gdal.outputs.python-path }}
+
+  - run: uv run --active --no-sync pytest
+    env:
+      VIRTUAL_ENV: ${{ steps.gdal.outputs.prefix }}
+```
+
+`--inexact` stops uv from deleting GDAL, which is not in the lock file.
+
+### Build the bindings with uv (system or conda GDAL, Linux and macOS)
+
+```yaml
+  - uses: palewire/setup-gdal@v2
+    with:
+      source: system # or conda with a gdal-version
+
+  - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+  - name: Build the bindings against the installed GDAL
+    run: |
+      uv venv
+      uv pip install setuptools wheel numpy
+      uv pip install --no-build-isolation "gdal==$(gdal-config --version)"
+      uv sync --inexact
+```
+
+### Build the bindings with pip
+
+```yaml
+  - uses: palewire/setup-gdal@v2
+    with:
+      source: system # or conda with a gdal-version
+
+  - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+    with:
+      python-version: "3.12"
+
+  - name: Build the bindings against the installed GDAL
+    run: |
+      python -m pip install setuptools wheel numpy
+      python -m pip install --no-build-isolation "gdal==$(gdal-config --version)"
+```
+
+The bindings must be built with `--no-build-isolation` so the build sees the numpy you just installed, and the version must match the library exactly. Using `$(gdal-config --version)` inside the shell guarantees that.
+
+## Upgrading from v1
+
+v2 is a breaking change. The action now only installs GDAL; Python tooling is up to you.
+
+- The `system/` action is now `source: system` on the main action. Replace `palewire/setup-gdal/system@v1` with `palewire/setup-gdal@v2`.
+- Removed inputs: `uv-version`, `sync`, `uv-sync-args`, `working-directory`, `environment-path`, and the system action's `expected-gdal-version`. Use `gdal-version` as the check for system GDAL.
+- The `environment-path` output is now `prefix`.
+- Conda users who relied on Python being installed must add `bindings: true`.
+- The uv sync step is now a step in your workflow. See [Conda bindings, then uv](#conda-bindings-then-uv) and [Build the bindings with uv](#build-the-bindings-with-uv-system-or-conda-gdal-linux-and-macos).
 
 ## Supported GDAL versions
 
@@ -125,10 +182,10 @@ When a new feature release ships, add it and drop the oldest. This is a manual s
 
 ## Tests
 
-The Test workflow runs this repository's actions against a tiny uv project (`tests/fixture`).
+The Test workflow runs this repository's action against a tiny uv project (`tests/fixture`). One matrix covers a set of recipes: GDAL only, system only, conda bindings with uv, uv build, and pip build.
 
-- **Pull requests and pushes to `main`**: a representative subset. It covers every GDAL feature release, every Python version from 3.11 to 3.14 and every OS (Linux, macOS arm64, macOS Intel, Windows; system mode covers Linux and macOS arm64) at least twice, plus GDAL 3.13.2 on Python 3.12.
-- **Manual run (Actions tab, Test, Run workflow) and `v*` tags**: the full grid of 4 GDAL releases x 4 Python versions x 4 runners (conda mode), plus system mode on every Python (Linux and macOS arm64).
+- **Pull requests and pushes to `main`**: a representative subset that covers every GDAL feature release, every Python version from 3.11 to 3.14 and every OS at least twice, plus GDAL 3.13.2 on Python 3.12.
+- **Manual run (Actions tab, Test, Run workflow) and `v*` tags**: the full grid.
 
 ## License
 

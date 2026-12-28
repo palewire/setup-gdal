@@ -25,8 +25,7 @@ jobs:
     name: Plan matrix
     runs-on: ubuntu-latest
     outputs:
-      conda: ${{ steps.plan.outputs.conda }}
-      system: ${{ steps.plan.outputs.system }}
+      matrix: ${{ steps.plan.outputs.matrix }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -44,82 +43,132 @@ jobs:
           if [[ "$EVENT" == "workflow_dispatch" && "$GRID" == "full" ]]; then kind=full; fi
           if [[ "$REF_TYPE" == "tag" ]]; then kind=full; fi
           echo "Using the $kind matrix"
-          python3 tests/plan_matrix.py "$kind" > matrix.json
-          {
-            echo "conda=$(python3 -c 'import json; print(json.dumps(json.load(open("matrix.json"))["conda"]))')"
-            echo "system=$(python3 -c 'import json; print(json.dumps(json.load(open("matrix.json"))["system"]))')"
-          } >> "$GITHUB_OUTPUT"
+          echo "matrix=$(python3 tests/plan_matrix.py "$kind")" >> "$GITHUB_OUTPUT"
 
-  conda:
-    name: conda ${{ matrix.os }} / GDAL ${{ matrix.gdal }} / Python ${{ matrix.python }}
+  test:
+    name: ${{ matrix.name }}
     needs: plan
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.plan.outputs.conda) }}
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - id: gdal
-        name: Set up GDAL
+      # gdal-only, conda-bindings and uv-build with conda GDAL.
+      - id: gdal-conda
+        name: Set up GDAL from conda-forge
+        if: matrix.source == 'conda'
         uses: ./
         with:
+          source: conda
           gdal-version: ${{ matrix.gdal }}
+          bindings: ${{ matrix.recipe == 'conda-bindings' }}
           python-version: ${{ matrix.python }}
-          packages: numpy
-          working-directory: tests/fixture
-          uv-sync-args: --locked
 
-      - name: Check the outputs and the project
+      # system-only and the build recipes with system GDAL.
+      - id: gdal-system
+        name: Set up system GDAL
+        if: matrix.source == 'system'
+        uses: ./
+        with:
+          source: system
+
+      # Build recipes need their own Python.
+      - name: Set up Python
+        if: matrix.recipe == 'pip-build'
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Install uv
+        if: matrix.recipe == 'conda-bindings' || matrix.recipe == 'uv-build'
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.13"
+          enable-cache: false
+
+      - name: Check the outputs
         env:
-          PYTHON_PATH: ${{ steps.gdal.outputs.python-path }}
-          ENV_PATH: ${{ steps.gdal.outputs.environment-path }}
-          GDAL_INSTALLED: ${{ steps.gdal.outputs.gdal-version }}
+          RECIPE: ${{ matrix.recipe }}
+          SOURCE: ${{ matrix.source }}
           GDAL_WANTED: ${{ matrix.gdal }}
-        shell: bash
+          PREFIX: ${{ steps.gdal-conda.outputs.prefix || steps.gdal-system.outputs.prefix }}
+          GDAL_INSTALLED: ${{ steps.gdal-conda.outputs.gdal-version || steps.gdal-system.outputs.gdal-version }}
+          PYTHON_PATH: ${{ steps.gdal-conda.outputs.python-path || steps.gdal-system.outputs.python-path }}
         run: |
-          echo "environment: $ENV_PATH"
+          echo "prefix: $PREFIX"
           echo "gdal: $GDAL_INSTALLED"
-          [[ "$GDAL_INSTALLED" == "$GDAL_WANTED"* ]]
-          "$PYTHON_PATH" tests/fixture/check.py
+          [[ -n "$PREFIX" ]]
+          [[ -n "$GDAL_INSTALLED" ]]
+          if [[ -n "$GDAL_WANTED" ]]; then
+            if [[ "$GDAL_WANTED" =~ ^[0-9]+\.[0-9]+$ ]]; then
+              [[ "$GDAL_INSTALLED" == "$GDAL_WANTED".* ]]
+            else
+              [[ "$GDAL_INSTALLED" == "$GDAL_WANTED" ]]
+            fi
+          fi
+          gdalinfo --version
           gdal_contour --version
 
-      - name: Check that later steps can find GDAL without activation
-        run: |
-          python -c "from osgeo import gdal; print(gdal.__version__)"
+          if [[ "$RECIPE" == "conda-bindings" ]]; then
+            [[ -n "$PYTHON_PATH" ]]
+          else
+            [[ -z "$PYTHON_PATH" ]]
+          fi
 
-  system:
-    name: system ${{ matrix.os }} / Python ${{ matrix.python }}
-    needs: plan
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJSON(needs.plan.outputs.system) }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - id: gdal
-        name: Set up system GDAL
-        uses: ./system
-        with:
-          python-version: ${{ matrix.python }}
-          sync: "true"
-          working-directory: tests/fixture
-          uv-sync-args: --locked
-
-      - name: Check the outputs and the project
+      - name: Check that GDAL does not need Python
+        if: matrix.recipe == 'gdal-only'
         env:
-          PYTHON_PATH: ${{ steps.gdal.outputs.python-path }}
-          GDAL_INSTALLED: ${{ steps.gdal.outputs.gdal-version }}
-        shell: bash
+          PREFIX: ${{ steps.gdal-conda.outputs.prefix }}
         run: |
-          echo "system gdal: $GDAL_INSTALLED"
-          "$PYTHON_PATH" tests/fixture/check.py
+          prefix="$(cygpath -u "$PREFIX" 2>/dev/null || echo "$PREFIX")"
+          ls "$prefix"
+          if ls "$prefix"/bin/python* "$prefix"/python.exe 2>/dev/null; then
+            echo "::error::The GDAL-only environment contains Python"
+            exit 1
+          fi
+          # The runner's own Python must not see GDAL's bindings either.
+          if python3 -c "import osgeo" 2>/dev/null || python -c "import osgeo" 2>/dev/null; then
+            echo "::error::osgeo is importable without bindings"
+            exit 1
+          fi
+
+      - name: Check the project with uv sync into the conda environment
+        if: matrix.recipe == 'conda-bindings'
+        working-directory: tests/fixture
+        env:
+          VIRTUAL_ENV: ${{ steps.gdal-conda.outputs.prefix }}
+          PYTHON_PATH: ${{ steps.gdal-conda.outputs.python-path }}
+        run: |
+          uv sync --inexact --active --locked --python "$PYTHON_PATH"
+          "$PYTHON_PATH" check.py
+
+      - name: Build the bindings and sync with uv
+        if: matrix.recipe == 'uv-build'
+        working-directory: tests/fixture
+        env:
+          PYV: ${{ matrix.python }}
+        run: |
+          uv venv --python "$PYV"
+          uv pip install setuptools wheel numpy
+          uv pip install --no-build-isolation "gdal==$(gdal-config --version)"
+          uv sync --locked --inexact
+          .venv/bin/python check.py
+
+      - name: Build the bindings and install with pip
+        if: matrix.recipe == 'pip-build'
+        working-directory: tests/fixture
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install setuptools wheel numpy
+          .venv/bin/pip install --no-build-isolation "gdal==$(gdal-config --version)"
+          .venv/bin/pip install click
+          .venv/bin/python check.py
