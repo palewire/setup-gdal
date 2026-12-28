@@ -150,7 +150,7 @@ GDAL stays out of `uv.lock` (and out of `requirements.txt`). GDAL's PyPI package
 
   - name: Build the bindings against the installed GDAL
     run: |
-      python -m pip install setuptools wheel numpy
+      python -m pip install --upgrade setuptools wheel numpy
       python -m pip install --no-build-isolation "gdal==$(gdal-config --version)"
 ```
 

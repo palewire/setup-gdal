@@ -168,7 +168,7 @@ jobs:
         working-directory: tests/fixture
         run: |
           python -m venv .venv
-          .venv/bin/pip install setuptools wheel numpy
+          .venv/bin/pip install --upgrade setuptools wheel numpy
           .venv/bin/pip install --no-build-isolation "gdal==$(gdal-config --version)"
           .venv/bin/pip install click
           .venv/bin/python check.py
