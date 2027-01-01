@@ -4,9 +4,7 @@
 version: 2
 updates:
   - package-ecosystem: "github-actions"
-    directories:
-      - "/"
-      - "/system"
+    directory: "/"
     schedule:
       interval: "monthly"
       time: "06:00"
